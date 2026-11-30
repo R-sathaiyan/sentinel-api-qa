@@ -1,0 +1,81 @@
+"""Fixtures and per-test telemetry for the generated API suite."""
+
+import ipaddress
+import json
+import os
+from collections.abc import Iterator
+from typing import Any
+from urllib.parse import urlparse
+
+import pytest
+import requests
+
+
+def _validate_local_base_url(value: str) -> str:
+    parsed = urlparse(value)
+    if (parsed.scheme not in {"http", "https"} or not parsed.hostname
+            or parsed.username or parsed.password or parsed.query or parsed.fragment):
+        raise ValueError("API_TEST_BASE_URL must be an absolute http(s) URL")
+    host = parsed.hostname.lower()
+    if host != "localhost":
+        try:
+            if not ipaddress.ip_address(host).is_loopback:
+                raise ValueError("Generated suites only permit loopback API targets")
+        except ValueError as exc:
+            if "only permit" in str(exc):
+                raise
+            raise ValueError("Generated suites only permit localhost or loopback IP targets") from exc
+    return value.rstrip("/")
+
+
+@pytest.fixture(scope="session")
+def base_url() -> str:
+    return _validate_local_base_url(os.getenv("API_TEST_BASE_URL", "http://127.0.0.1:8000"))
+
+
+@pytest.fixture(scope="session")
+def auth_token() -> str:
+    return os.getenv("API_TEST_AUTH_TOKEN", "")
+
+
+@pytest.fixture(scope="session")
+def http_session() -> Iterator[requests.Session]:
+    session = requests.Session()
+    session.trust_env = False
+    session.headers.update({"Accept": "application/json"})
+    yield session
+    session.close()
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption("--safe-mode", action="store_true", default=True,
+                     help="Skip mutation and destructive scenarios (default).")
+    parser.addoption("--allow-mutations", action="store_true", default=False,
+                     help="Run mutation scenarios against the loopback target.")
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    safe_mode = config.getoption("--safe-mode")
+    allow_mutations = config.getoption("--allow-mutations")
+    if safe_mode and not allow_mutations:
+        skip_mutation = pytest.mark.skip(reason="safe mode skips mutating operations")
+        for item in items:
+            if getattr(item, "callspec", None) and item.callspec.params["scenario"].get("destructive"):
+                item.add_marker(skip_mutation)
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(
+    item: pytest.Item, call: pytest.CallInfo[None]
+) -> Iterator[Any]:
+    outcome = yield
+    report = outcome.get_result()
+    if call.when == "call":
+        payload = {
+            "nodeid": item.nodeid,
+            "outcome": call.excinfo is None,
+            "duration_seconds": call.duration,
+        }
+        for key, value in getattr(item, "_api_telemetry", {}).items():
+            payload[key] = value
+        report.user_properties.append(("api_telemetry", json.dumps(payload, default=str)))

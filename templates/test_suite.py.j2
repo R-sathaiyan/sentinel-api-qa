@@ -1,0 +1,130 @@
+"""Generated contract tests for {{ operation_id }}."""
+
+import json
+import re
+import time
+from typing import Any
+
+import pytest
+import requests
+
+SCENARIOS = json.loads({{ scenarios_json | tojson }})
+
+
+@pytest.mark.parametrize("scenario", SCENARIOS, ids=[item["scenario_id"] for item in SCENARIOS])
+def test_api_scenario(
+    scenario: dict[str, Any], base_url: str, auth_token: str,
+    http_session: requests.Session, request: pytest.FixtureRequest,
+    record_property: Any,
+) -> None:
+    path_values = scenario["parameters"].get("__path__", {})
+    query = {key: value for key, value in scenario["parameters"].items() if key != "__path__"}
+    headers = dict(scenario.get("headers", {}))
+    omit_auth = headers.pop("X-Test-Omit-Authentication", "").lower() == "true"
+    if auth_token and not omit_auth:
+        headers.setdefault("Authorization", "Bearer " + auth_token)
+    started = time.perf_counter()
+    workflow = scenario.get("steps") or [{
+        "method": scenario["method"], "path": scenario["path"],
+        "body": scenario.get("request_body"), "expected_status": scenario["expected_status"],
+        "path_from_previous": {}, "compare_fields": [],
+    }]
+    previous_body = None
+    last_response = None
+    last_response_body = None
+    request_payload = None
+    for step in workflow:
+        values = dict(path_values)
+        if previous_body is not None:
+            for parameter, response_field in step.get("path_from_previous", {}).items():
+                values[parameter] = previous_body[response_field]
+        endpoint = step["path"]
+        for name, value in values.items():
+            endpoint = endpoint.replace("{" + name + "}", str(value))
+        url = base_url + endpoint
+        request_headers = dict(headers)
+        if scenario.get("send_null_body") and len(workflow) == 1:
+            request_headers.setdefault("Content-Type", "application/json")
+            response = http_session.request(
+                step["method"], url, params=query or None, data="null",
+                headers=request_headers, timeout={{ timeout }}, allow_redirects=False,
+            )
+        else:
+            response = http_session.request(
+                step["method"], url, params=query or None, json=step.get("body"),
+                headers=request_headers, timeout={{ timeout }}, allow_redirects=False,
+            )
+        try:
+            response_body = response.json()
+        except ValueError:
+            response_body = response.text[:2000]
+        request.node._api_telemetry = {
+            "scenario_id": scenario["scenario_id"],
+            "method": scenario["method"],
+            "url": url,
+            "request": {"query": _scrub(query), "body": _scrub(step.get("body")), "headers": {
+                key: ("[REDACTED]" if key.lower() == "authorization" else value)
+                for key, value in request_headers.items()
+            }},
+            "response": {"status_code": response.status_code, "body": _scrub(response_body)},
+            "duration_ms": (time.perf_counter() - started) * 1000,
+        }
+        record_property("api_telemetry", json.dumps(request.node._api_telemetry, default=str))
+        assert response.status_code in step["expected_status"], (
+            f"Expected one of {step['expected_status']}, received {response.status_code}"
+        )
+        step_response_schema = step.get("response_schema")
+        if response.ok and step_response_schema and not _contains_circular(step_response_schema):
+            import jsonschema
+            jsonschema.validate(instance=response_body, schema=step_response_schema)
+        if previous_body is not None:
+            for field in step.get("compare_fields", []):
+                assert response_body.get(field) == previous_body.get(field), (
+                    f"State drift for field {field!r} between workflow responses"
+                )
+        previous_body = response_body if isinstance(response_body, dict) else {}
+        last_response, last_response_body = response, response_body
+        request_payload = {"query": _scrub(query), "body": _scrub(step.get("body")), "headers": {
+            key: ("[REDACTED]" if key.lower() == "authorization" else value)
+            for key, value in request_headers.items()
+        }}
+    response = last_response
+    response_body = last_response_body
+    elapsed_ms = (time.perf_counter() - started) * 1000
+    assert response is not None
+    request.node._api_telemetry = {
+        "scenario_id": scenario["scenario_id"],
+        "method": scenario["method"],
+        "url": url,
+        "request": request_payload,
+        "response": {"status_code": response.status_code, "body": _scrub(response_body)},
+        "duration_ms": elapsed_ms,
+    }
+    response_schema = scenario.get("response_schema")
+    if response.ok and response_schema and not _contains_circular(response_schema):
+        import jsonschema
+        jsonschema.validate(instance=response_body, schema=response_schema)
+
+
+def _contains_circular(value: Any) -> bool:
+    if isinstance(value, dict):
+        return value.get("circular", False) or any(_contains_circular(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_contains_circular(item) for item in value)
+    return False
+
+
+def _scrub(value: Any) -> Any:
+    sensitive = ("authorization", "password", "token", "apikey", "api_key",
+                 "email", "phone", "ssn", "address", "secret")
+    if isinstance(value, dict):
+        return {key: ("[REDACTED]" if any(marker in key.lower().replace("-", "_") for marker in sensitive)
+                      else _scrub(item)) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_scrub(item) for item in value]
+    if isinstance(value, str):
+        if value.lower().startswith("bearer "):
+            return "Bearer [REDACTED]"
+        return re.sub(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b",
+                      "[REDACTED]", value, flags=re.IGNORECASE)
+    return value

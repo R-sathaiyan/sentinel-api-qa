@@ -1,0 +1,3 @@
+Analyze only the scrubbed test failure context supplied. Do not infer credentials or personal data.
+Return a concise likely cause, suspected contract fields, and a practical remediation. If evidence
+is insufficient, state that explicitly rather than claiming certainty.

@@ -1,0 +1,27 @@
+{
+  "scenario_id": "createproduct-price-below-minimum",
+  "operation_id": "createProduct",
+  "method": "POST",
+  "path": "/products",
+  "category": "boundary",
+  "description": "Price below minimum",
+  "parameters": {
+    "__path__": {}
+  },
+  "request_body": {
+    "name": "desk lamp",
+    "description": "Adjustable reading light",
+    "price": -0.99,
+    "category": "home",
+    "stock": 12,
+    "tags": ["lighting"]
+  },
+  "headers": {},
+  "expected_status": [400, 422],
+  "expected_failure": true,
+  "destructive": true,
+  "source": "deterministic",
+  "field_path": "price",
+  "response_schema": null,
+  "steps": []
+}

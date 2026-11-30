@@ -1,0 +1,251 @@
+openapi: 3.0.3
+info:
+  title: DreamCart Commerce API
+  version: 2.0.0
+  description: Version 2 adds inventory metadata and a product availability filter.
+servers:
+  - url: http://127.0.0.1:8000/api/v2
+security:
+  - bearerAuth: []
+paths:
+  /products:
+    get:
+      operationId: listProducts
+      summary: Search the product catalog with availability filtering
+      parameters:
+        - name: search
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 80
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 250
+        - name: availability
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [all, in_stock, out_of_stock]
+      responses:
+        "200":
+          description: Product page
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Product"
+                  total:
+                    type: integer
+                    minimum: 0
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      operationId: createProduct
+      summary: Add a catalog product
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProductCreate"
+      responses:
+        "201":
+          description: Created product
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Product"
+        "400":
+          description: Invalid product data
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /products/{productId}:
+    parameters:
+      - name: productId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: getProduct
+      summary: Retrieve a product
+      responses:
+        "200":
+          description: Product found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Product"
+        "404":
+          description: Product not found
+    patch:
+      operationId: updateProduct
+      summary: Update product fields
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProductUpdate"
+      responses:
+        "200":
+          description: Updated product
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Product"
+        "404":
+          description: Product not found
+    delete:
+      operationId: deleteProduct
+      summary: Remove a product
+      responses:
+        "204":
+          description: Product removed
+        "404":
+          description: Product not found
+  /orders:
+    post:
+      operationId: createOrder
+      summary: Place an order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OrderCreate"
+      responses:
+        "201":
+          description: Order accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Order"
+        "422":
+          description: Order validation failed
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  responses:
+    Unauthorized:
+      description: Authentication is required
+  schemas:
+    ProductCore:
+      type: object
+      required: [name, price, category]
+      properties:
+        name:
+          type: string
+          minLength: 3
+          maxLength: 80
+          pattern: "^[A-Za-z0-9][A-Za-z0-9 -]*$"
+        description:
+          type: string
+          maxLength: 1000
+        price:
+          type: number
+          minimum: 0.01
+          maximum: 250000
+          format: double
+        category:
+          type: string
+          enum: [home, electronics, apparel, outdoors, grocery]
+    ProductCreate:
+      allOf:
+        - $ref: "#/components/schemas/ProductCore"
+        - type: object
+          required: [stock]
+          properties:
+            stock:
+              type: integer
+              minimum: 0
+              maximum: 50000
+            tags:
+              type: array
+              items:
+                type: string
+                maxLength: 32
+            warehouseCode:
+              type: string
+              minLength: 3
+              maxLength: 12
+    Product:
+      allOf:
+        - $ref: "#/components/schemas/ProductCreate"
+        - type: object
+          required: [id, createdAt]
+          properties:
+            id:
+              type: string
+              format: uuid
+            createdAt:
+              type: string
+              format: date-time
+    ProductUpdate:
+      type: object
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 3
+          maxLength: 80
+        price:
+          type: number
+          minimum: 0.01
+          maximum: 250000
+        warehouseCode:
+          type: string
+          minLength: 3
+          maxLength: 12
+    OrderCreate:
+      type: object
+      required: [customerEmail, items]
+      properties:
+        customerEmail:
+          type: string
+          format: email
+        items:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [productId, quantity]
+            properties:
+              productId:
+                type: string
+                format: uuid
+              quantity:
+                type: integer
+                minimum: 1
+                maximum: 50
+        couponCode:
+          type: string
+          maxLength: 32
+    Order:
+      type: object
+      required: [id, status, total]
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [pending, paid, cancelled, refunded]
+        total:
+          type: number
+          minimum: 0

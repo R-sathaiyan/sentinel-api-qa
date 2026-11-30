@@ -1,0 +1,8 @@
+{
+  "scenario_id": "createproduct-price-below-minimum",
+  "summary": "Expected 400, 422; received 201.",
+  "suspected_fields": ["price"],
+  "remediation": "Compare the request with the operation's declared constraints and inspect the service validation logs. Mock analysis cannot infer server-side causes.",
+  "severity": "medium",
+  "source": "mock"
+}

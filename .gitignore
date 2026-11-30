@@ -1,0 +1,13 @@
+.env
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.streamlit/
+
+generated_tests/*
+!generated_tests/.gitkeep
+runs/*
+!runs/.gitkeep
+logs/*
+!logs/.gitkeep
